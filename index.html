@@ -42,6 +42,9 @@ td{padding:4px 0;text-align:right}
 td:first-child,th:first-child{text-align:left}
 tr+tr td{border-top:1px solid var(--line)}
 dl:empty{display:none}
+.pv{cursor:pointer;border-bottom:1px dotted var(--mute)}
+.pv:hover{color:var(--accent)}
+.pv:focus-visible{outline:2px solid var(--parcel);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -68,7 +71,7 @@ dl:empty{display:none}
 <dl id="stats"><dt>No data loaded</dt><dd>–</dd></dl>
 <dl id="params" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"></dl>
 <small id="pnote"></small>
-<div id="hover" style="margin-top:10px;color:var(--mute);font-size:13px">Hover over the chart to read pressure and temperature.</div>
+<div id="hover" style="margin-top:10px;color:var(--mute);font-size:13px">Hover over the chart to read pressure, height, temperature and dew point.</div>
 </div>
 <div class="card">
 <h2>Temperature levels</h2>
@@ -88,7 +91,7 @@ dl:empty{display:none}
 </div>
 <div class="card">
 <h2>Accepted formats</h2>
-<small style="margin-top:0">Raw WMO TEMP bulletins (TTAA, TTBB and PPBB parts; parts above 100 hPa are ignored), Univ. of Wyoming text listings (<code>PRES HGHT TEMP DWPT … DRCT SKNT</code>), or CSV/whitespace tables with a header row naming pressure, temperature, dew point, wind direction and wind speed. Without a header, columns are read as pressure, height, temperature, dew point, direction, speed (knots). Pressure in hPa, temperature in °C. The right-hand height scale (ft) uses a height column in metres when the file has one, otherwise a standard atmosphere. Parcel values are approximate and ignore virtual temperature.</small>
+<small style="margin-top:0">Raw WMO TEMP bulletins (TTAA, TTBB and PPBB parts; parts above 100 hPa are ignored), Univ. of Wyoming text listings (<code>PRES HGHT TEMP DWPT … DRCT SKNT</code>), or CSV/whitespace tables with a header row naming pressure, temperature, dew point, wind direction and wind speed. Without a header, columns are read as pressure, height, temperature, dew point, direction, speed (knots). Pressure in hPa, temperature in °C. The right-hand height scale (ft) uses a height column in metres when the file has one (interpolating between the reported levels), otherwise a standard atmosphere. Parcel values are approximate and ignore virtual temperature. For TEMP bulletins, the station name and elevation (used for AGL heights) come from a built-in list of NWS upper-air sites; other stations use an elevation taken from the sounding.</small>
 </div>
 </aside>
 </main>
@@ -138,7 +141,9 @@ function computeParcel(rows,start){
 
 /* ---------- parsing ---------- */
 const num=v=>{if(v==null)return null;v=String(v).trim();if(v===''||/^-?9{3,}/.test(v))return null;const n=parseFloat(v);return isFinite(n)?n:null};
-let meta='';
+let meta='',tinfo=null,stnElev=null,pUnit='hPa';
+/* WMO index -> ICAO|name|station elevation (m): built-in list of NWS upper-air sites */
+const STN={'74794':'KXMR|Cape Canaveral, FL|3','72202':'KMFL|Miami, FL|4','72206':'KJAX|Jacksonville, FL|9','72208':'KCHS|Charleston, SC|13','72210':'KTBW|Tampa Bay, FL|13','72214':'KTAE|Tallahassee, FL|53','72215':'KFFC|Peachtree City, GA|245','72230':'KBMX|Birmingham, AL|174','72233':'KLIX|Slidell, LA|10','72235':'KJAN|Jackson, MS|91','72240':'KLCH|Lake Charles, LA|5','72248':'KSHV|Shreveport, LA|85','72249':'KFWD|Fort Worth, TX|195','72250':'KBRO|Brownsville, TX|7','72251':'KCRP|Corpus Christi, TX|15','72261':'KDRT|Del Rio, TX|313','72265':'KMAF|Midland, TX|873','72274':'KTWC|Tucson, AZ|751','72293':'KNKX|San Diego, CA|128','72305':'KMHX|Newport/Morehead City, NC|11','72317':'KGSO|Greensboro, NC|277','72318':'KRNK|Blacksburg, VA|649','72327':'KOHX|Nashville, TN|180','72340':'KLZK|Little Rock, AR|172','72357':'KOUN|Norman, OK|357','72363':'KAMA|Amarillo, TX|1095','72364':'KEPZ|Santa Teresa, NM|1252','72365':'KABQ|Albuquerque, NM|1619','72376':'KFGZ|Flagstaff, AZ|2179','72388':'KVEF|Las Vegas, NV|697','72393':'KVBG|Vandenberg SFB, CA|100','72402':'KWAL|Wallops Island, VA|12','72403':'KLWX|Sterling, VA|88','72426':'KILN|Wilmington, OH|317','72440':'KSGF|Springfield, MO|394','72451':'KDDC|Dodge City, KS|790','72456':'KTOP|Topeka, KS|268','72469':'KDNR|Denver, CO|1611','72476':'KGJT|Grand Junction, CO|1475','72493':'KOAK|Oakland, CA|3','72501':'KOKX|Upton, NY|20','72518':'KALY|Albany, NY|94','72520':'KPIT|Pittsburgh, PA|360','72528':'KBUF|Buffalo, NY|218','72558':'KOAX|Omaha, NE|350','72562':'KLBF|North Platte, NE|849','72572':'KSLC|Salt Lake City, UT|1289','72597':'KMFR|Medford, OR|405','72632':'KDTX|White Lake, MI|329','72634':'KAPX|Gaylord, MI|448','72645':'KGRB|Green Bay, WI|209','72649':'KMPX|Chanhassen, MN|287','72659':'KABR|Aberdeen, SD|397','72662':'KUNR|Rapid City, SD|1029','72672':'KRIW|Riverton, WY|1688','72681':'KBOI|Boise, ID|874','72694':'KSLE|Salem, OR|61','72712':'KCAR|Caribou, ME|191','72747':'KINL|International Falls, MN|359','72764':'KBIS|Bismarck, ND|503','72768':'KGGW|Glasgow, MT|693','72776':'KTFX|Great Falls, MT|1138','72786':'KOTX|Spokane, WA|728','72797':'KUIL|Quillayute, WA|56','74389':'KGYX|Gray, ME|125','74455':'KDVN|Davenport, IA|229','74494':'KCHH|Chatham, MA|16','74560':'KILX|Lincoln, IL|178','74646':'KLMN|Lamont, OK|307','78526':'TJSJ|San Juan, PR|3','91165':'PHLI|Lihue, HI|36','91285':'PHTO|Hilo, HI|10'};
 /* WMO TEMP (FM-35) decoder: TTAA mandatory levels, TTBB significant temperature levels, PPBB winds by height */
 function decodeTemp(text){
  const sec={},re=/(TTAA|TTBB|PPBB)([^=]*)=/g,flat=text.replace(/\s+/g,'');let m;
@@ -164,7 +169,10 @@ function decodeTemp(text){
  let rows=[...rm.values()].sort((a,b)=>b.p-a.p);
  const sfc=rows.find(r=>r.t!=null),ref=sfc&&rows.find(r=>r.h!=null&&r.p<sfc.p);
  let hsfc=0;
- if(sfc&&ref&&ref.t!=null){hsfc=ref.h-29.27*((sfc.t+ref.t)/2+273.15)*Math.log(sfc.p/ref.p);put(sfc.p,{h:hsfc})}
+ const st=STN[stn]?STN[stn].split('|'):null;stnElev=st?+st[2]:null;
+ if(sfc&&ref&&ref.t!=null)hsfc=ref.h-29.27*((sfc.t+ref.t)/2+273.15)*Math.log(sfc.p/ref.p);
+ if(stnElev!=null)hsfc=stnElev;
+ if(sfc&&(stnElev!=null||(ref&&ref.t!=null)))put(sfc.p,{h:hsfc});
  if(sec.PPBB&&sfc){const P=grp(sec.PPBB),kp=(+sec.PPBB.slice(0,2)>=50)?1:1.94384;
   const tab=[...rm.values()].filter(r=>r.h!=null).sort((a,b)=>b.p-a.p);
   const pAt=z=>{for(let j=0;j<tab.length-1;j++){const a=tab[j],b=tab[j+1];if(z>=a.h&&z<=b.h&&b.h>a.h)return a.p*Math.pow(b.p/a.p,(z-a.h)/(b.h-a.h))}return null};
@@ -173,11 +181,12 @@ function decodeTemp(text){
    us.forEach((u,j)=>{const w=wd(P[i+1+j],kp);if(w.dir==null)return;const p=u===0?sfc.p:pAt(u*300+hsfc);if(p!=null)put(p,w)});
    i+=1+us.length}}
  rows=[...rm.values()].sort((a,b)=>b.p-a.p);
- meta=' Decoded WMO TEMP message for station '+stn+', day '+(yy%50)+' at '+hd.slice(2,4)+' UTC (mandatory and significant levels plus winds; parts above 100 hPa ignored).';
+ tinfo={stn,day:yy%50,hr:hd.slice(2,4),place:st?st[1]+' ('+st[0]+' · '+stn+')':'Station '+stn};
+ meta=' Decoded WMO TEMP message for station '+(st?st[1]+' ('+stn+')':stn)+', day '+(yy%50)+' at '+hd.slice(2,4)+' UTC (mandatory and significant levels plus winds; parts above 100 hPa ignored).';
  return rows;
 }
 function parse(text){
- meta='';if(/TTAA/.test(text))return decodeTemp(text);
+ meta='';tinfo=null;stnElev=null;if(/TTAA/.test(text))return decodeTemp(text);
  const lines=text.replace(/\r/g,'').split('\n');
  const hdrRe=/\b(pres|pressure|press|p)\b/i;
  let hi=lines.findIndex(l=>/pres/i.test(l)&&/(temp|tmp|\bt\b)/i.test(l));
@@ -214,7 +223,7 @@ function parse(text){
 /* ---------- drawing ---------- */
 const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function layout(){
- const w=wrap.clientWidth,L=46,R=w>=640?112:Math.round(w*.3),T=14,B=34,pw=w-L-R,ph=Math.round(Math.min(pw*1.05,820)),h=ph+T+B;
+ const w=wrap.clientWidth,L=46,R=w>=640?112:Math.round(w*.3),T=34,B=34,pw=w-L-R,ph=Math.round(Math.min(pw*1.05,820)),h=ph+T+B;
  const dpr=window.devicePixelRatio||1;cv.width=w*dpr;cv.height=h*dpr;cv.style.height=h+'px';ctx.setTransform(dpr,0,0,dpr,0,0);
  // classic skew: the 1050→100 hPa shift equals the plot height, so isotherms rise at exactly 45°
  geo={w,h,L,R,T,B,pw,ph,sk:ph,tw:pw,bz:Math.round(R*.64)};
@@ -250,6 +259,7 @@ function draw(){
  }
  ctx.restore();
  // frame + labels
+ if(title){ctx.font='600 '+(g.w<500?12:14)+'px "Avenir Next","Segoe UI",system-ui,sans-serif';ctx.fillStyle=css('--ink');ctx.textAlign='left';ctx.fillText(title,g.L,22)}
  ctx.font='10px "Avenir Next","Segoe UI",system-ui,sans-serif';ctx.fillStyle=css('--mix');ctx.textAlign='center';
  for(const w of [.4,1,2,4,7,10,16,24]){const e=w/1000*600/(.622+w/1000),l=Math.log(e/6.112),x=xOf(243.5*l/(17.67-l),600);if(x>g.L+8&&x<g.L+g.pw-8)ctx.fillText(w,x,yOf(600)+12)}
  ctx.font='11px "Avenir Next","Segoe UI",system-ui,sans-serif';
@@ -270,7 +280,7 @@ function draw(){
 }
 function pOfFt(ft){ // pressure at a height in feet: sounding heights (m) if present, else standard atmosphere
  const m=ft/3.28084,hs=data?data.filter(r=>r.h!=null):[];
- if(hs.length>=3){for(let i=0;i<hs.length-1;i++){const a=hs[i],b=hs[i+1];if(b.h>a.h&&m>=a.h&&m<=b.h)return a.p*Math.pow(b.p/a.p,(m-a.h)/(b.h-a.h))}return null}
+ if(hs.length>=2){for(let i=0;i<hs.length-1;i++){const a=hs[i],b=hs[i+1];if(b.h>a.h&&m>=a.h&&m<=b.h)return a.p*Math.pow(b.p/a.p,(m-a.h)/(b.h-a.h))}return null}
  return 1013.25*Math.pow(1-m/44330.77,5.25588)}
 function heightAxis(){
  const g=geo,x=g.L+g.pw+g.bz;
@@ -301,9 +311,11 @@ function barb(x,y,dir,kt){
 
 /* ---------- UI ---------- */
 function heightAt(p){ // metres: sounding heights if present, else standard atmosphere
- const hs=data.filter(r=>r.h!=null);
- if(hs.length>=3&&p<=hs[0].p&&p>=hs[hs.length-1].p){for(let i=0;i<hs.length-1;i++){const a=hs[i],b=hs[i+1];if(p<=a.p&&p>=b.p)return a.h+(b.h-a.h)*Math.log(a.p/p)/Math.log(a.p/b.p)}}
+ const hs=data?data.filter(r=>r.h!=null):[];
+ if(hs.length>=2){let i=0;while(i<hs.length-2&&p<hs[i+1].p)i++; // nearest pair of reported heights; the end pairs extrapolate
+  const a=hs[i],b=hs[i+1];return a.h+(b.h-a.h)*Math.log(a.p/p)/Math.log(a.p/b.p)}
  return 44330.77*(1-Math.pow(p/1013.25,.190263))}
+function sfcH(){return stnElev!=null?stnElev:heightAt(data.filter(r=>r.t!=null)[0].p)} // ground elevation (m): station list if known, else first sounding level
 function params(){
  const pe=document.getElementById('params'),te=document.getElementById('tlev'),pn=document.getElementById('pnote');
  if(!data){pe.innerHTML='';te.innerHTML='';pn.textContent='';return}
@@ -328,7 +340,7 @@ function params(){
  pe.innerHTML=[['PWAT',pTop?(pw/25.4).toFixed(2)+' in ('+pw.toFixed(0)+' mm)':'–'],['MLCAPE',cp(ml)],['MUCAPE',cp(mu)],
   ['Convective temp',tc==null?'none found':(tc*9/5+32).toFixed(0)+' °F ('+tc.toFixed(1)+' °C)']].map(([a,b])=>'<dt>'+a+'</dt><dd>'+b+'</dd>').join('');
  pn.textContent='PWAT is integrated from the surface to '+(pTop?Math.round(pTop)+' hPa, the top of the valid dew-point data':'–')+'. Mixed layer = lowest 100 hPa; MUCAPE uses the most unstable parcel in the lowest 300 hPa'+(mup?' (here '+Math.round(mup)+' hPa)':'')+'. Convective temperature is the surface temperature at which a dry-adiabatic parcel with the mixed-layer moisture reaches its convective condensation level.';
- const h0=heightAt(p0),ft=m=>Math.round(m*3.28084).toLocaleString('en-US');
+ const h0=sfcH(),ft=m=>Math.round(m*3.28084).toLocaleString('en-US');
  let html='<tr><th>°C</th><th>hPa</th><th>ft MSL</th><th>ft AGL</th></tr>';
  for(const L of [5,0,-5,-10,-20]){let p=null;
   if(rows[0].t>=L)for(let i=0;i<rows.length-1;i++){const a=rows[i],b=rows[i+1];if(a.t>=L&&b.t<L){p=Math.exp(Math.log(a.p)+(L-a.t)/(b.t-a.t)*(Math.log(b.p)-Math.log(a.p)));break}}
@@ -341,18 +353,32 @@ function stats(){
  const el=document.getElementById('stats');
  if(!data){el.innerHTML='<dt>No data loaded</dt><dd>–</dd>';return}
  const s=parcel&&parcel.sfc||data[0],f=(v,u,d=0)=>v==null?'–':v.toFixed(d)+u;
+ const pv=(p,msl)=>{const t=pUnit==='hPa'?Math.round(p)+' hPa':msl?Math.round(sfcH()*3.28084).toLocaleString('en-US')+' ft MSL':Math.round(Math.max(0,heightAt(p)-sfcH())*3.28084).toLocaleString('en-US')+' ft AGL';
+  return "<span class='pv' role='button' tabindex='0' title='Click to switch between pressure and height'>"+t+"</span>"};
  const mx=data.reduce((m,r)=>r.spd!=null&&r.spd>m.spd?r:m,{spd:-1});
- const rowsHtml=[['Levels',data.length],['Surface pressure',f(data[0].p,' hPa')],['Surface temp',f(s.t,' °C',1)],['Surface dew point',f(s.td,' °C',1)],
-  ['LCL',parcel?f(parcel.lcl,' hPa'):'–'],['LFC',parcel&&parcel.lfc?f(parcel.lfc,' hPa'):'none'],['EL',parcel&&parcel.el?f(parcel.el,' hPa'):'none'],
-  ['SBCAPE (approx.)',parcel?f(parcel.cape,' J/kg'):'–'],['SBCIN (approx.)',parcel?f(parcel.cin,' J/kg'):'–'],['Max wind',mx.spd>=0?f(mx.spd,' kt')+' @ '+f(mx.p,' hPa'):'–']];
+ const rowsHtml=[['Levels',data.length],['Station elevation',stnElev!=null?Math.round(stnElev*3.28084).toLocaleString('en-US')+' ft':'not in station list'],['Surface pressure',pv(data[0].p,true)],['Surface temp',f(s.t,' °C',1)],['Surface dew point',f(s.td,' °C',1)],
+  ['LCL',parcel?pv(parcel.lcl):'–'],['LFC',parcel&&parcel.lfc?pv(parcel.lfc):'none'],['EL',parcel&&parcel.el?pv(parcel.el):'none'],
+  ['SBCAPE (approx.)',parcel?f(parcel.cape,' J/kg'):'–'],['SBCIN (approx.)',parcel?f(parcel.cin,' J/kg'):'–'],['Max wind',mx.spd>=0?f(mx.spd,' kt')+' @ '+pv(mx.p):'–']];
  el.innerHTML=rowsHtml.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('');
+}
+let title='';
+function makeTitle(text,name){
+ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+ if(name==='sample')return 'Sample sounding';
+ if(tinfo){const fm=name&&name.match(/(\d{4})(\d{2})(\d{2})/);
+  const date=fm&&+fm[3]===tinfo.day&&+fm[2]>=1&&+fm[2]<=12?tinfo.day+' '+MON[+fm[2]-1]+' '+fm[1]:'Day '+tinfo.day;
+  return tinfo.place+' · '+date+' · '+tinfo.hr+'00 UTC'}
+ const dm=text.match(/(\d{1,2})Z\s+(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})/);
+ if(dm){const nm=text.match(/^\s*(.+?)\s+Observations at/m);
+  return (nm?nm[1]+' · ':'')+dm[2]+' '+dm[3]+' '+dm[4]+' · '+dm[1].padStart(2,'0')+'00 UTC'}
+ return name||'';
 }
 function load(text,name){
  try{const rows=parse(text);
   if(rows.filter(r=>r.t!=null).length<3)throw new Error('Could not find at least 3 levels with pressure and temperature. Check the column headers or order.');
-  data=rows;parcel=computeParcel(rows.filter(r=>r.t!=null));
+  data=rows;parcel=computeParcel(rows.filter(r=>r.t!=null));title=makeTitle(text,name);
   msg.className='';msg.textContent=`Loaded ${rows.length} levels${name?' from '+name:''}.${meta}`;
- }catch(e){data=null;parcel=null;msg.className='err';msg.textContent=e.message}
+ }catch(e){data=null;parcel=null;title='';msg.className='err';msg.textContent=e.message}
  stats();draw();
 }
 const fileIn=document.getElementById('file');
@@ -370,10 +396,16 @@ cv.addEventListener('mousemove',e=>{if(!geo)return;const r=cv.getBoundingClientR
  if(y<geo.T||y>geo.T+geo.ph||x<geo.L||x>geo.L+geo.pw)return;
  const p=P0*Math.exp(-(1-(y-geo.T)/geo.ph)*Math.log(P0/PT));
  const t=TMIN+((x-geo.L-geo.sk*Math.log(P0/p)/Math.log(P0/PT))/geo.tw)*(TMAX-TMIN);
- let s=`<b>${p.toFixed(0)} hPa</b> · cursor ${t.toFixed(1)} °C`;
- if(data){const te=interpT(p,data.filter(r=>r.t!=null),'t'),td=interpT(p,data.filter(r=>r.td!=null),'td');
-  if(te!=null)s+=`<br>Sounding: T ${te.toFixed(1)} °C`+(td!=null?`, Td ${td.toFixed(1)} °C`:'')}
+ const m=heightAt(p),fmt=v=>Math.round(v*3.28084).toLocaleString('en-US');
+ let s=`<b>${p.toFixed(0)} hPa</b> · ${fmt(m)} ft MSL`;
+ if(data){const rt=data.filter(r=>r.t!=null),te=interpT(p,rt,'t'),td=interpT(p,rt.filter(r=>r.td!=null),'td');
+  s+=` (${fmt(Math.max(0,m-sfcH()))} ft AGL)<br>Sounding: T ${te==null?'–':te.toFixed(1)} °C, Td ${td==null?'–':td.toFixed(1)} °C`}
+ else s+=`<br>Cursor: ${t.toFixed(1)} °C`;
  document.getElementById('hover').innerHTML=s});
+const sEl=document.getElementById('stats');
+const flip=e=>{if(e.target.closest&&e.target.closest('.pv')){pUnit=pUnit==='hPa'?'ft':'hPa';stats()}};
+sEl.addEventListener('click',flip);
+sEl.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.classList&&e.target.classList.contains('pv')){e.preventDefault();flip(e)}});
 new ResizeObserver(()=>draw()).observe(wrap);
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',draw);
 draw();
